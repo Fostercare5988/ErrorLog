@@ -1,0 +1,15 @@
+## Interface: 11200
+## Title: |cffff9e38!ErrorLog|r |cffffd6a8[Fostercare5988]|r
+## Notes: Keeps every Lua error (/err) and finds what makes the game stutter (/lag)
+## Author: Fostercare5988
+## X-Maintainer: Fostercare5988
+## Version: 1.0.0
+## IconTexture: Interface\AddOns\!ErrorLog\media\ErrorLog-Icon
+## SavedVariables: ErrorLog_DB
+## LoadSavedVariablesFirst: 1
+## X-Category: Development Tools
+## X-Website: https://github.com/Fostercare5988/ErrorLog
+Errors.lua
+Profiler.lua
+Window.lua
+Minimap.lua
