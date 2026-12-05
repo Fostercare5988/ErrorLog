@@ -5,7 +5,6 @@
 -- and every call over 5 ms. Its hooks go in at load, so switching reloads the UI.
 local ME, EL = ...
 local db = EL.db
-if not db then return end -- no ClassicAPI: Errors.lua said so
 
 local HITCH, SLOW, KEEP_HITCHES, KEEP_SLOW = 100, 5, 40, 200
 -- Frames walked per tick: the first pass fast, then slowly (a full pass at 100 a
