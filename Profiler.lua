@@ -392,7 +392,7 @@ if active then
         return Hook(a, Timed(b, "hook " .. tostring(a), "hooks"))
     end
     driver:RegisterEvent("PLAYER_ENTERING_WORLD")
-    driver:SetScript("OnUpdate", Tick)
+    driver:SetScript("OnUpdate", Tick) -- vanillaforge-ignore: countdown-text-per-frame (the profiler's frame clock, only while /lag is on)
     EL.Print("|cffffa526the stutter profiler is on|r: /lag for the report, /lag off to stop it.")
 end
 
