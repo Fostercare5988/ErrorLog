@@ -137,9 +137,20 @@ local function Leave(tok)
 end
 
 -- The owner: the addon that made the function (### _classicapi_GcTagOf), the
--- game's own code, or a /run line.
-local function Owner(fn)
+-- game's own code, or a /run line. A function made while one of our timed calls
+-- runs carries our tag (seen in play 2026-12-06: Mail's and AutoPVP's timers, set
+-- in their events, were named !ErrorLog), so for ours the file decides: the line
+-- that set the timer or hook, or where the frame was made.
+local function Owner(fn, path)
     local tag = _classicapi_GcTagOf(fn)
+    if tag == ME and path then
+        local folder = string.match(path, "AddOns\\([^\\]+)\\")
+        if folder then
+            tag = string.sub(folder, 1, 9) ~= "Blizzard_" and folder or nil
+        elseif string.find(path, "^Interface\\FrameXML\\") then
+            tag = nil
+        end
+    end
     if not tag then return "FrameXML" end
     return string.sub(tag, 1, 2) == "0x" and "script" or tag
 end
@@ -157,13 +168,14 @@ local function HookFrame(frame)
         if not (done and done[script]) and frame:GetScript(script) then
             if not done then done = {}; hooked[frame] = done end
             done[script] = true
-            local place = (Short(frame:GetSourceLocation()) or frame:GetDebugName() or "?") .. " " .. script
+            local src = frame:GetSourceLocation()
+            local place = (Short(src) or frame:GetDebugName() or "?") .. " " .. script
             local isEvent, fn, owner, key = script == "OnEvent"
             local pre -- also the token that pairs the postcall with its own precall
             pre = function()
                 local h = frame:GetScript(script)
                 if not h then return end -- only intrinsic parts are left: nothing to time
-                if h ~= fn then fn, owner = h, Owner(h); key = owner .. " " .. place end
+                if h ~= fn then fn, owner = h, Owner(h, src); key = owner .. " " .. place end
                 Enter(owner, key, isEvent and event or nil, pre)
             end
             frame:HookScript(script, pre, LE_SCRIPT_BINDING_TYPE_INTRINSIC_PRECALL)
@@ -199,8 +211,9 @@ local function Timed(fn, what, kind)
     local w = wrapped[fn]
     if w then return w end
     local t, k = clock(), gcinfo()
-    local owner = Owner(fn)
-    local key = owner .. " " .. (Short(string.match(debugstack(3, 1, 0) or "", "^(.-:%d+):")) or "?") .. " " .. what
+    local at = string.match(debugstack(3, 1, 0) or "", "^(.-:%d+):")
+    local owner = Owner(fn, at)
+    local key = owner .. " " .. (Short(at) or "?") .. " " .. what
     local timer = kind == "timers"
     w = function(...)
         local top, t0 = timer and depth == 0, clock()
