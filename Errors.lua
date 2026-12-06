@@ -1,6 +1,6 @@
 -- !ErrorLog: every Lua error, kept across sessions (/err), and the stutter
 -- profiler (/lag, Profiler.lua). Its page is in ClassicAPI's Settings window
--- (AddOn Options > !ErrorLog). Doc headings are ClassicAPI's docs/API.md.
+-- (AddOn Options > !ErrorLog). Doc headings are ClassicAPI's docs/api.
 if not CLASSIC_API_VERSION then error("!ErrorLog needs ClassicAPI.", 0) end
 
 local _, EL = ...
