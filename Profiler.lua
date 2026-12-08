@@ -218,22 +218,49 @@ end
 -- Timers and hooksecurefunc hooks: one timed wrapper per callback, named by the
 -- line that set it. securecall sends its error on (### securecall) and lets the
 -- wrapper close its call. What the wrapping costs is not charged to the caller.
+-- A timer's callback gets one argument at most, so its wrapper takes one: a
+-- function that reads its ... makes a table per call (KNOWN_PATTERNS KP-58).
+-- A container (### C_FunctionContainers.CreateCallback) gets a container of ours,
+-- made once, that invokes it; once it is cancelled, ours is too.
 local wrapped = setmetatable({}, { __mode = "k" })
+local function Container(fn)
+    local kind = type(fn)
+    if kind ~= "table" and kind ~= "userdata" then return false end
+    local ok, cancelled = pcall(function() return fn.IsCancelled end)
+    return ok and cancelled ~= nil
+end
 local function Timed(fn, what, kind)
-    if type(fn) ~= "function" then return fn end
     local w = wrapped[fn]
     if w then return w end
+    local box = type(fn) ~= "function"
+    if box and (kind ~= "timers" or not Container(fn)) then return fn end
     local t, k = clock(), gcinfo()
     local at = string.match(debugstack(3, 1, 0) or "", "^(.-:%d+):")
     local owner = Owner(fn, at)
     local key = owner .. " " .. (Short(at) or "?") .. " " .. what
-    local timer = kind == "timers"
-    w = function(...)
-        local top, t0 = timer and depth == 0, clock()
-        Enter(owner, key, nil, fn)
-        securecall(fn, ...)
-        Leave(fn)
-        if top then moved[owner] = (moved[owner] or 0) + clock() - t0 end
+    if kind == "hooks" then
+        w = function(...)
+            Enter(owner, key, nil, fn)
+            securecall(fn, ...)
+            Leave(fn)
+        end
+    else
+        local function Run(a)
+            local top, t0 = depth == 0, clock()
+            Enter(owner, key, nil, fn)
+            if box then securecall(fn.Invoke, fn, a and fn) else securecall(fn, a) end
+            Leave(fn)
+            if top then moved[owner] = (moved[owner] or 0) + clock() - t0 end
+        end
+        w = Run
+        if box then
+            local own
+            own = C_FunctionContainers.CreateCallback(function(a)
+                if not fn:IsCancelled() then Run(a) end
+                if fn:IsCancelled() then wrapped[fn] = nil; own:Cancel() end
+            end)
+            w = own
+        end
     end
     wrapped[fn] = w
     coverage[kind] = coverage[kind] + 1
@@ -413,8 +440,17 @@ if active then
     -- global hooksecurefunc is replaced on purpose, while profiling only.
     local After, NewTimer, NewTicker, Hook = C_Timer.After, C_Timer.NewTimer, C_Timer.NewTicker, hooksecurefunc
     C_Timer.After = function(s, fn) return After(s, Timed(fn, "timer", "timers")) end
-    C_Timer.NewTimer = function(s, fn) return NewTimer(s, Timed(fn, "timer", "timers")) end
-    C_Timer.NewTicker = function(s, fn, n) return NewTicker(s, Timed(fn, "timer", "timers"), n) end
+    -- A container given is the one returned (### C_Timer.NewTimer, "The returned container").
+    C_Timer.NewTimer = function(s, fn)
+        local made = NewTimer(s, Timed(fn, "timer", "timers"))
+        if type(fn) == "function" then return made end
+        return fn
+    end
+    C_Timer.NewTicker = function(s, fn, n)
+        local made = NewTicker(s, Timed(fn, "timer", "timers"), n)
+        if type(fn) == "function" then return made end
+        return fn
+    end
     hooksecurefunc = function(a, b, c)
         if c then return Hook(a, b, Timed(c, "hook " .. tostring(b), "hooks")) end
         return Hook(a, Timed(b, "hook " .. tostring(a), "hooks"))

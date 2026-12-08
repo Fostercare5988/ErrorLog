@@ -3,7 +3,7 @@
 ## Notes: Keeps every Lua error (/err) and finds what makes the game stutter (/lag)
 ## Author: Fostercare5988
 ## X-Maintainer: Fostercare5988
-## Version: 1.1.0
+## Version: 1.1.1
 ## IconTexture: Interface\AddOns\!ErrorLog\media\ErrorLog-Icon
 ## SavedVariables: ErrorLog_DB
 ## LoadSavedVariablesFirst: 1
