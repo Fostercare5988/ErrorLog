@@ -59,6 +59,12 @@ local freed, gcIn = 0, nil
 local frameStart, fires = lastEnd, select(2, GetEventCPUUsage())
 local lastK, lastThr = gcinfo()
 local run -- the stutter saved last tick, so back-to-back slow frames are one run
+-- The Settings page shown in this frame and in the open top-level call
+-- (Settings.CategoryChanged, ClassicAPI Settings/Blizzard_SettingsPanel.lua:753),
+-- with ", first time" at its first showing since the UI loaded. A slash command
+-- that opened a page cost 109 and 137 ms in play and nothing said which page
+-- (2026-12-08): its stutter and its slow call name it now.
+local pageNow, pageIn, shownPages = nil, nil, {}
 
 -- A garbage collection sets a new threshold (Lua 5.0 gcinfo). One seen here ran
 -- in the own code of the call at depth d (0: outside any timed call), and the
@@ -92,6 +98,7 @@ local function Enter(owner, key, ev, tok)
     local t = clock()
     local k = Memory(depth)
     if depth == 0 then
+        pageIn = nil
         if t - lastEnd > gapMs then gapMs, gapFrom, gapTo = t - lastEnd, lastWhat, key end
         if ev then
             if t - lastEv > evGapMs then evGapMs, evFrom, evTo = t - lastEv, lastEvWhat, ev end
@@ -128,6 +135,7 @@ local function Leave(tok)
         touched[nTouched], used[owner], calls[owner], worstMs[owner] = owner, 0, 0, -1
     end
     used[owner], calls[owner] = used[owner] + ms, calls[owner] + 1
+    if d == 1 and pageIn then key = key .. ", page " .. pageIn end
     if ms > worstMs[owner] then worstMs[owner], worst[owner] = ms, key end
     if ms > SLOW then Slow(owner, key, ms, evAt[d], gcAt[d]) end
     if d == 1 then
@@ -159,13 +167,18 @@ local function Short(path) return path and string.match(path, "([^\\/]+:%d+)$") 
 -- Every frame script: a hook on its intrinsic precall and postcall
 -- (### Script binding types), so no handler is replaced and GetScript and
 -- SetScript behave as before. Owner and name are read again only when the
--- handler changes.
-local SCRIPTS = { "OnEvent", "OnUpdate", "OnShow", "OnHide" }
+-- handler changes. OnClick and OnSizeChanged too: a window opened by a click,
+-- and the layout its frames do when they first get a size, ran in no timed
+-- script, so the report showed only a pause (the Settings window: 113 and 122 ms
+-- between the Game Menu closing and the window's OnShow, 2026-12-08). A frame type
+-- without the script is skipped: GetScript would raise an error for it
+-- (### frame:HookScript, "Doesn't have a ... script").
+local SCRIPTS = { "OnEvent", "OnUpdate", "OnShow", "OnHide", "OnClick", "OnSizeChanged" }
 local hooked = setmetatable({}, { __mode = "k" }) -- frame -> { script = true }
 local function HookFrame(frame)
     local done = hooked[frame]
     for _, script in ipairs(SCRIPTS) do
-        if not (done and done[script]) and frame:GetScript(script) then
+        if not (done and done[script]) and frame:HasScript(script) and frame:GetScript(script) then
             if not done then done = {}; hooked[frame] = done end
             done[script] = true
             local src = frame:GetSourceLocation()
@@ -237,7 +250,8 @@ local function Hitch(ms, fired)
     local h = { time = date("%H:%M:%S"), frames = 1, zone = GetRealZoneText() or "?", group = Group(),
         combat = UnitAffectingCombat("player") and true or nil, ms = ms, lua = lua, heap = lastK / 1024,
         gc = freed > 0 and freed / 1024 or nil, gcIn = freed > 0 and gcIn or nil, fires = fired,
-        gap = gapMs, gapFrom = gapFrom, gapTo = gapTo, evGap = evGapMs, evFrom = evFrom, evTo = evTo }
+        gap = gapMs, gapFrom = gapFrom, gapTo = gapTo, evGap = evGapMs, evFrom = evFrom, evTo = evTo,
+        page = pageNow }
     table.sort(touched, function(a, b) return used[a] > used[b] end)
     local top = {}
     for i = 1, math.min(3, nTouched) do
@@ -256,6 +270,7 @@ local function Hitch(ms, fired)
     if run and run.zone == h.zone then -- the frame before was slow too: one run
         run.frames, run.until_, run.lua = run.frames + 1, h.time, run.lua + lua
         if lua > run.maxLua then run.maxLua = lua end
+        run.page = run.page or h.page
         if ms > run.ms then
             for _, key in ipairs({ "ms", "group", "combat", "heap", "gc", "gcIn", "fires", "gap", "gapFrom",
                 "gapTo", "evGap", "evFrom", "evTo", "top", "events" }) do run[key] = h[key] end
@@ -296,7 +311,7 @@ local function Tick()
     for i = 1, nTouched do used[touched[i]], touched[i] = nil, nil end
     for i = 1, nEv do evCount[evNames[i]], evNames[i] = nil, nil end
     depth, lua, nTouched, nEv, freed, gcIn, lastEvent, lastArg, fires = 0, 0, 0, 0, 0, nil, nil, nil, total
-    gapMs, gapFrom, gapTo, evGapMs, evFrom, evTo = 0, nil, nil, 0, nil, nil
+    gapMs, gapFrom, gapTo, evGapMs, evFrom, evTo, pageNow = 0, nil, nil, 0, nil, nil, nil
     Walk()
     frameStart = t
     lastEnd, lastWhat, lastEv, lastEvWhat = clock(), TICK, clock(), TICK
@@ -347,6 +362,7 @@ function EL.Report()
         if h.gc then add("    garbage collection: %.1f MB freed (Lua %.0f MB)%s", h.gc, h.heap,
             h.gcIn and (", inside " .. h.gcIn) or "") end
         if h.top ~= "" then add("    " .. h.top) end
+        if h.page then add("    Settings page shown: " .. h.page) end
         if h.events then add("    events (%d fired): %s", h.fires or 0, h.events) end
         if h.gapFrom then add("    longest pause, no script running: %d ms, after %s, before %s", h.gap, h.gapFrom, h.gapTo) end
         if h.evFrom then add("    longest pause between events: %d ms, after %s, before %s", h.evGap, h.evFrom, h.evTo) end
@@ -403,6 +419,12 @@ if active then
         if c then return Hook(a, b, Timed(c, "hook " .. tostring(b), "hooks")) end
         return Hook(a, Timed(b, "hook " .. tostring(a), "hooks"))
     end
+    EventRegistry:RegisterCallback("Settings.CategoryChanged", function(_, category)
+        local name = category:GetQualifiedName()
+        if not shownPages[category] then shownPages[category] = true; name = name .. ", first time" end
+        pageNow = name
+        if depth > 0 then pageIn = name end
+    end, driver)
     driver:RegisterEvent("PLAYER_ENTERING_WORLD")
     driver:SetScript("OnUpdate", Tick) -- vanillaforge-ignore: countdown-text-per-frame (the profiler's frame clock, only while /lag is on)
     EL.Print("|cffffa526the stutter profiler is on|r: /lag for the report, /lag off to stop it.")
